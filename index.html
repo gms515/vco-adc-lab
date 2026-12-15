@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>VCO ADC Lab · 相位量化實驗室</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#112e42;--muted:#53697b;--teal:#006c66;--line:#d7e3e6;--paper:white}
+body{margin:0;background:#f2f6f7;color:var(--ink);font:15px/1.55 system-ui,"Microsoft JhengHei",sans-serif}
+main,.bar{max-width:1210px;margin:auto;padding:0 4%}
+.top{background:#102f42;color:white}
+.bar,.row,.tools{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.bar{height:62px;letter-spacing:.08em;font-size:14px}
+.bar b{display:flex;align-items:center;gap:12px}
+.bar span{font-size:12px;color:#abeddf;letter-spacing:.05em}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,3vw,33px);letter-spacing:-.03em}h2{font-size:17px}
+.hero{margin:28px 0 20px}p,small,.note{color:var(--muted);font-size:13px}
+.grid{display:grid;grid-template-columns:252px minmax(0,1fr);align-items:start;gap:18px}
+article,form,details{background:var(--paper);border:1px solid var(--line);border-radius:13px;padding:20px}
+article+article,details{margin-top:16px}
+form{display:grid;gap:13px}
+label{display:block;color:#385364;font-weight:600;font-size:13px}
+input,select,button{font:inherit;border:1px solid #c5d5da;border-radius:7px;background:white;color:var(--ink);padding:8px 10px}
+form input,form select{margin-top:5px;display:block;width:100%;font-size:15px;font-weight:500;min-width:0}
+button,select,summary{cursor:pointer}button{font-size:14px;font-weight:600;color:var(--teal)}
+button:hover{background:#e7f4f2}button:disabled{cursor:default;opacity:.5}
+.primary{background:var(--teal);color:white;border-color:var(--teal);padding:11px}
+.primary:hover{background:#005952}.link{border:none;padding:4px 8px;background:transparent}
+:focus-visible{outline:3px solid #48a69c;outline-offset:2px}
+#status{font-size:13px;color:var(--teal)}#err{color:#a22e15;font-weight:600}
+#err:empty{display:none}
+.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;padding:18px 0}
+.metrics b{display:block;font:600 clamp(22px,2.35vw,33px)/1.35 system-ui;font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+.metrics div:first-child b{color:var(--teal)}
+.metrics small{font-weight:600;font-size:12px}
+#info{border-top:1px solid var(--line);padding-top:12px}
+canvas{display:block;width:100%;height:294px;margin:12px 0 6px;touch-action:pan-y}
+#trace{height:170px}
+#range{font-size:13px;padding:6px 8px}
+#cursor{min-height:21px;font-variant-numeric:tabular-nums}
+summary{font-weight:600}details p{margin-top:10px;line-height:1.8}
+footer{padding:20px 0 32px}.dot{display:inline-block;border-radius:50%;height:7px;width:7px;background:#62dec6;margin-right:7px}
+@media(max-width:850px){
+.grid{grid-template-columns:minmax(0,1fr)}form{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+form .row,form p{grid-column:1/-1}form .primary{align-self:end}article,form,details{padding:16px}
+}
+@media(max-width:580px){
+.metrics{grid-template-columns:1fr 1fr;gap:10px}.hero{margin:18px 0 14px}.bar{height:54px}
+canvas{height:235px}.grid{gap:12px}article+article{margin-top:12px}#range{max-width:100%}
+}
+</style>
+</head>
+<body>
+<div class="top"><div class="bar"><b><svg aria-hidden="true" viewBox="0 0 36 24" width="36" height="24"><path d="M1 13H7L12 3L18 21L24 6L28 13H35" stroke="#68e6d2" stroke-linejoin="round" stroke-width="2.6" fill="none"/></svg>VCO ADC LAB</b><span><i class="dot"></i>離線運算</span></div></div>
+<main>
+<header class="hero row"><div><h1>相位量化實驗室</h1><p>通用行為模型　／　比較一階與二階雜訊整形</p></div><button id="save" disabled>↓ 匯出 CSV</button></header>
+<div class="grid">
+<form id="controls" autocomplete="off">
+<div class="row"><h2>模擬設定</h2><button type="reset" class="link">重設</button></div>
+<label>雜訊整形<select name="order"><option value="1">一階</option><option value="2" selected>二階</option></select></label>
+<label>輸入振幅 (dBFS)<input name="db" type="number" min="-60" max="0" step="any" required value="-6"></label>
+<label>取樣率 (MHz)<input name="rate" type="number" min="0.01" max="100" step="any" required value="2"></label>
+<label>超取樣率 (OSR)<select name="osr"><option>16</option><option selected>32</option><option>64</option><option>128</option></select></label>
+<label>訊號 bin<input name="bin" type="number" min="4" max="255" required value="37"></label>
+<label>每週期相位格數<select name="steps"><option>4</option><option>8</option><option selected>16</option><option>32</option><option>64</option></select></label>
+<p id="preview"></p>
+<button class="primary" type="submit">執行模擬</button>
+<p id="err" role="alert"></p>
+</form>
+<div>
+<article><div class="row"><h2>帶內效能</h2><span id="status" role="status"></span></div>
+<div id="metrics" class="metrics"></div><p id="info"></p></article>
+<article><div class="row"><h2>輸出頻譜 <small> · dBFS / bin</small></h2>
+<select id="range" aria-label="頻譜範圍"><option value="band">訊號頻帶</option><option value="full">完整頻譜</option></select></div>
+<canvas id="spec" aria-label="單邊 FFT 頻譜"></canvas><p id="cursor">移動游標或輕觸頻譜，查看該位置的峰值。</p></article>
+<article><h2>輸出波形 <small> · 正規化碼值</small></h2><canvas id="trace" aria-label="時域輸出"></canvas>
+<p id="timing"></p></article>
+<details><summary>模型與計算方式</summary>
+<p>正弦輸入以峰值 1 為滿刻度。每個取樣區間累積 1 加上區間平均輸入的相位（單位為圈）。將量化後的相位做一階差分並扣除載波，得到輸出。二階模式在量化前扣除上一筆量化誤差，讓輸出誤差成為二階差分。</p>
+<p>固定使用 16,384 點同調取樣。輸入頻率為 bin × 取樣率 ÷ 16,384，頻寬為取樣率 ÷ (2 × OSR)。為了保留基頻兩側的頻格，bin 上限會隨 OSR 改變。</p>
+<p>去除平均值後套用週期 Hann 窗。帶內從 bin 2 算到頻寬上限，基頻功率加總中心及左右各一格。SNDR 計入全部帶內殘餘功率，SNR 另排除第 2 至 10 次諧波及其相鄰頻格。SFDR 比較基頻峰值與帶內最大雜散峰值。ENOB = (SNDR − 1.76) ÷ 6.02，未補償輸入振幅。</p>
+<p>此模型只展示理想量化誤差的變化，未模擬電路雜訊、失配、頻率非線性或時脈抖動。模擬數字不代表晶片實測結果。</p>
+</details>
+</div>
+</div>
+<footer><small>VCO ADC Lab　·　教學版　／　所有運算均在此瀏覽器完成。</small></footer>
+</main>
+<script id="model">
+'use strict';
+const Lab=(()=>{
+  const N=16384,tau=2*Math.PI;
+  function fft(y){
+    const n=y.length, r=new Float64Array(n), i=new Float64Array(n);
+    if(n<8||(n&(n-1))) throw RangeError('FFT length must be a power of two >= 8');
+    for(let k=0,j=0;k<n;k++){
+      r[j]=y[k];
+      let bit=n>>1;
+      while(j&bit){j^=bit; bit>>=1;}
+      j|=bit;
+    }
+    for(let size=2;size<=n;size*=2){
+      const m=size/2;
+      for(let j=0;j<m;j++){
+        const c=Math.cos(tau*j/size), s=-Math.sin(tau*j/size);
+        for(let k=j;k<n;k+=size){
+          const q=k+m, re=c*r[q]-s*i[q], im=s*r[q]+c*i[q];
+          r[q]=r[k]-re; i[q]=i[k]-im; r[k]+=re; i[k]+=im;
+        }
+      }
+    }
+    return {r,i};
+  }
+  function analyze(y,bin,edge){
+    const avg=y.reduce((a,b)=>a+b,0)/N;
+    const {r,i}=fft(y.map((x,k)=>(x-avg)*(0.5-0.5*Math.cos(tau*k/N))));
+    const power=Float64Array.from({length:N/2+1},(_,k)=>
+      (r[k]*r[k]+i[k]*i[k])*((k===0||k===N/2?2:4)/N)**2);
+    let sig=0,nd=0,noise=0,spur=0,peak=0;
+    for(let k=2;k<=edge;k++){
+      const q=power[k];
+      if(Math.abs(k-bin)<=1){sig+=q;peak=Math.max(peak,q);continue}
+      nd+=q;spur=Math.max(spur,q);
+      const h=Math.round(k/bin);
+      if(h<2||h>10||Math.abs(k-h*bin)>1)noise+=q;
+    }
+    if(!sig||!peak)return {power,sndr:null,snr:null,sfdr:null,enob:null};
+    const sndr=10*Math.log10(sig/nd);
+    return {power,sndr,snr:10*Math.log10(sig/noise),sfdr:10*Math.log10(peak/spur),enob:(sndr-1.76)/6.02};
+  }
+  function run(p){
+    const {order,rate,db,osr,bin,steps}=p,fs=rate*1e6,edge=N/(2*osr);
+    if(![1,2].includes(order)||![16,32,64,128].includes(osr)||![4,8,16,32,64].includes(steps)
+        ||!Number.isFinite(rate)||rate<0.01||rate>100||!Number.isFinite(db)||db< -60||db>0
+        ||!Number.isInteger(bin)||bin<4||bin>=edge)throw RangeError('請檢查輸入參數與頻帶範圍。');
+    const w=tau*bin/N,amp=10**(db/20),y=new Float64Array(N),x=new Float64Array(N);
+    // A normalized carrier advances by one cycle per sample.
+    // The integral includes the sinusoid's exact interval average.
+    let last=0,error=0;
+    for(let n=0;n<N;n++){
+      const t=n+1;
+      x[n]=amp*Math.sin(w*(n+0.5))*Math.sin(w/2)/(w/2);
+      const phase=t+amp*(1-Math.cos(w*t))/w;
+      const u=order===2?phase-error:phase;
+      const q=Math.round(steps*u)/steps;
+      error=q-u;
+      y[n]=q-last-1;
+      last=q;
+    }
+    return {p,fs,edge,x,y,...analyze(y,bin,edge)};
+  }
+  return {N,run,analyze};
+})();
+</script>
+<script>
+'use strict';
+const el=id=>document.getElementById(id),form=el('controls'),N=Lab.N;
+const params=()=>Object.fromEntries(Array.from(new FormData(form),([k,v])=>[k,Number(v)]));
+const hz=v=>v.toLocaleString('en-US',{maximumFractionDigits:3})+' Hz';
+const db=v=>10*Math.log10(Math.max(v,1e-30));
+let result,columns=[];
+function preview(){
+  const p=params(),fs=p.rate*1e6,edge=N/(2*p.osr);
+  form.elements.bin.max=edge-1;
+  el('preview').textContent='輸入 '+hz(fs*p.bin/N)+'　頻寬 '+hz(fs/(2*p.osr))+'　bin 4–'+(edge-1);
+}
+function plot(id,data,lo,hi,xmax,unit){
+  const c=el(id), w=c.clientWidth,h=c.clientHeight,d=window.devicePixelRatio||1;
+  const g=c.getContext('2d'), left=44,width=w-left-10,height=h-42;
+  c.width=Math.round(w*d);c.height=Math.round(h*d);g.scale(d,d);
+  if(width<2)return;
+  g.font='12px system-ui';g.fillStyle='#506779';g.strokeStyle='#deeaed';
+  const ticks=w<450?2:4;
+  for(let k=0;k<=4;k++){
+    const y=12+height*k/4;
+    g.textAlign='right';g.fillText(String(hi-(hi-lo)*k/4),left-8,y+4);
+    g.beginPath();g.moveTo(left,y);g.lineTo(left+width,y);g.stroke();
+  }
+  for(let k=0;k<=ticks;k++){
+    g.textAlign=k===ticks?'right':k?'center':'left';
+    g.fillText(Number((xmax*k/ticks).toFixed(id==='spec'?3:0))+(k===ticks?' '+unit:''),left+width*k/ticks,h-7);
+  }
+  const spec=id==='spec',count=spec?Math.min(width,data.length):data.length;
+  if(spec)columns=[];
+  g.strokeStyle='#00776f';g.lineWidth=1.35;g.beginPath();
+  for(let j=0;j<count;j++){
+    let idx=Math.floor(data.length*j/count);
+    for(let k=idx+1;k<Math.floor(data.length*(j+1)/count);k++)if(data[k]>data[idx])idx=k;
+    const v=Math.max(lo,Math.min(hi,spec?db(data[idx]):data[idx]));
+    const x=left+width*idx/(data.length-1);
+    if(spec)columns.push({x,idx});
+    g.lineTo(x,12+height*(hi-v)/(hi-lo));
+  }
+  g.stroke();
+}
+function draw(){
+  if(!result)return;
+  const {p,fs,edge,power,y}=result;
+  const end=el('range').value==='band'?edge:N/2;
+  plot('spec',power.subarray(0,end+1),-180,0,end*fs/N/1000,'kHz');
+  const len=Math.min(N,Math.max(128,Math.ceil(2*N/p.bin)+1));
+  plot('trace',y.subarray(0,len),-1.5,1.5,len-1,'n');
+  el('timing').textContent='顯示前 '+len.toLocaleString('en-US')+' 筆輸出，橫軸為取樣序號。';
+  el('cursor').textContent='移動游標或輕觸頻譜，查看該位置的峰值。';
+}
+function inspect(e){
+  if(!result||!columns.length)return;
+  const x=e.clientX-el('spec').getBoundingClientRect().left;
+  const k=columns.reduce((a,b)=>Math.abs(a.x-x)<Math.abs(b.x-x)?a:b).idx;
+  el('cursor').textContent='Bin '+k+'　·　'+hz(k*result.fs/N)+'　·　'+db(result.power[k]).toFixed(2)+' dBFS';
+}
+el('spec').onpointermove=el('spec').onpointerdown=inspect;
+function solve(){
+  preview();
+  if(!form.reportValidity())return;
+  const p=params();
+  try{result=Lab.run(p)}
+  catch(e){el('err').textContent=e.message;el('save').disabled=true;return}
+  el('save').disabled=false;
+  el('err').textContent=result.sndr===null?'輸出無可辨識的基頻，請提高振幅或相位格數。':'';
+  el('status').textContent=(p.order===1?'一階':'二階')+'　·　FFT 16,384 點';
+  el('metrics').innerHTML=[['SNDR','dB'],['SNR','dB'],['SFDR','dBc'],['ENOB','bits']].map(
+    ([t,u])=>'<div><small>'+t+' / '+u+'</small><b>'+(result[t.toLowerCase()]?.toFixed(2)??'—')+'</b></div>').join('');
+  el('info').textContent='基頻 '+hz(p.bin*result.fs/N)+'　／　頻寬 '+hz(result.fs/(2*p.osr))+'　／　OSR '+p.osr+'　／　週期 Hann 窗';
+  draw();
+}
+form.onsubmit=e=>{e.preventDefault();solve()};
+form.oninput=()=>{
+  preview();el('save').disabled=true;el('status').textContent='顯示上次結果，請重新執行';
+  el('err').textContent=form.elements.bin.validity.rangeOverflow?'請降低訊號 bin 至 '+form.elements.bin.max+' 以下。':'';
+};
+form.onreset=()=>{el('range').value='band';setTimeout(solve,0)};
+el('range').onchange=draw;window.addEventListener('resize',draw);
+el('save').onclick=()=>{
+  const {p,fs,x,y,power}=result;
+  const rows=['index,time_end_s,input_average,output_norm,fft_Hz,fft_dBFS,order,amplitude_dBFS,fs_Hz,OSR,bin,steps'];
+  for(let i=0;i<N;i++)rows.push([i,(i+1)/fs,x[i],y[i],i<power.length?i*fs/N:'',i<power.length?db(power[i]):'',p.order,p.db,fs,p.osr,p.bin,p.steps].join(','));
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([rows.join('\n')],{type:'text/csv'}));
+  a.download='vco-lab-order'+p.order+'-bin'+p.bin+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+};
+solve();
+</script>
+</body>
+</html>
